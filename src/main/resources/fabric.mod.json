@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "rocketmace",
+  "version": "${version}",
+  "name": "RocketMace",
+  "environment": "*",
+  "entrypoints": { "main": ["dev.king.rocketmace.RocketMace"] },
+  "depends": {
+    "fabricloader": ">=0.18.1",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*",
+    "herobot": "*"
+  }
+}
