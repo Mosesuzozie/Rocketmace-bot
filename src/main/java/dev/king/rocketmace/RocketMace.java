@@ -20,7 +20,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 
 public class RocketMace implements ModInitializer {
-    private static final String BOT = "RocketBot";
+    private static final String BOT = "EvilKingmoses777";
     private static final double HEIGHT = 25;     // climb this far above the target
     private static final double SWAP_AT = 5.0;   // Elytra -> chestplate distance
     private static final double REACH = 3.0;
