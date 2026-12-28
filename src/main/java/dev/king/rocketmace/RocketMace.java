@@ -2,6 +2,7 @@ package dev.king.rocketmace;
 
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import java.util.Locale;
 import java.util.UUID;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -13,7 +14,6 @@ import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -21,14 +21,15 @@ import net.minecraft.world.phys.Vec3;
 
 public class RocketMace implements ModInitializer {
     private static final String BOT = "EvilKingmoses777";
-    private static final double HEIGHT = 25;     // climb this far above the target
-    private static final double SWAP_AT = 5.0;   // Elytra -> chestplate distance
+    private static final double HEIGHT = 25;
+    private static final double SWAP_AT = 5.0;
     private static final double REACH = 3.0;
 
     private enum Phase { IDLE, SPAWNING, LAUNCH, CLIMB, DIVE }
     private Phase phase = Phase.IDLE;
     private UUID target;
     private int ticks, rocketDelay, hits, misses;
+    private float healthBeforeHit = -1;
 
     @Override
     public void onInitialize() {
@@ -66,9 +67,9 @@ public class RocketMace implements ModInitializer {
             return say(c, "Run /rocketmace target <player> first.");
         if (phase != Phase.IDLE) return say(c, "Already running.");
         hits = misses = ticks = 0;
+        healthBeforeHit = -1;
         if (server.getPlayerList().getPlayerByName(BOT) == null) {
-            // spawns where you are standing, in Survival
-            server.getCommands().performPrefixedCommand(c.getSource(), "playerspawn " + BOT + " in survival");
+            server.getCommands().performPrefixedCommand(c.getSource(), "playerspawn " + BOT);
         }
         phase = Phase.SPAWNING;
         return say(c, "Started.");
@@ -79,40 +80,36 @@ public class RocketMace implements ModInitializer {
             server.createCommandSourceStack().withSuppressedOutput(), command);
     }
 
+    private void bot(MinecraftServer server, String action) {
+        run(server, "player " + BOT + " " + action);
+    }
+
+    private void lookAt(MinecraftServer server, Vec3 p) {
+        bot(server, String.format(Locale.ROOT, "look at %.2f %.2f %.2f", p.x, p.y, p.z));
+    }
+
     private void stop(MinecraftServer server) {
-        if (server.getPlayerList().getPlayerByName(BOT) != null) run(server, "player " + BOT + " disconnect");
+        if (server.getPlayerList().getPlayerByName(BOT) != null) {
+            bot(server, "stop");
+            bot(server, "disconnect");
+        }
         phase = Phase.IDLE;
     }
 
-    private void equip(MinecraftServer server, ServerPlayer bot) {
+    private void equip(MinecraftServer server) {
+        run(server, "gamemode survival " + BOT);
         run(server, "item replace entity " + BOT + " hotbar.0 with mace[enchantments={density:5,wind_burst:1}]");
         run(server, "item replace entity " + BOT + " weapon.offhand with firework_rocket[fireworks={flight_duration:1}] 64");
         run(server, "item replace entity " + BOT + " armor.head with netherite_helmet");
         run(server, "item replace entity " + BOT + " armor.legs with netherite_leggings");
         run(server, "item replace entity " + BOT + " armor.feet with netherite_boots[enchantments={feather_falling:4}]");
-        bot.getInventory().setSelectedSlot(0);
+        bot(server, "hotbar 1");
     }
 
-    private void chest(ServerPlayer bot, boolean elytra) {
-        bot.setItemSlot(EquipmentSlot.CHEST, new ItemStack(elytra ? Items.ELYTRA : Items.NETHERITE_CHESTPLATE));
-    }
-
-    private void look(ServerPlayer bot, Vec3 point) {
-        Vec3 d = point.subtract(bot.getEyePosition());
-        float yaw = (float) Math.toDegrees(Math.atan2(-d.x, d.z));
-        float pitch = (float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z)));
-        bot.setYRot(yaw);
-        bot.setYHeadRot(yaw);
-        bot.setXRot(pitch);
-    }
-
-    private void rocket(ServerPlayer bot) {
-        if (rocketDelay > 0) return;
-        ItemStack stack = bot.getOffhandItem();
-        if (!stack.is(Items.FIREWORK_ROCKET)) return;
-        stack.setCount(64);
-        bot.gameMode.useItem(bot, bot.level(), stack, InteractionHand.OFF_HAND);
-        rocketDelay = 20;
+    private void chest(ServerPlayer player, boolean elytra) {
+        var wanted = elytra ? Items.ELYTRA : Items.NETHERITE_CHESTPLATE;
+        if (!player.getItemBySlot(EquipmentSlot.CHEST).is(wanted))
+            player.setItemSlot(EquipmentSlot.CHEST, new ItemStack(wanted));
     }
 
     private void to(Phase next) {
@@ -125,59 +122,66 @@ public class RocketMace implements ModInitializer {
         ticks++;
         if (rocketDelay > 0) rocketDelay--;
 
-        ServerPlayer bot = server.getPlayerList().getPlayerByName(BOT);
+        ServerPlayer me = server.getPlayerList().getPlayerByName(BOT);
         ServerPlayer enemy = server.getPlayerList().getPlayer(target);
-        if (bot == null) {
-            if (ticks > 200) stop(server);   // HeroBot never spawned it
+        if (me == null) {
+            if (ticks > 200) stop(server);
             return;
         }
-        if (enemy == null || !enemy.isAlive() || !bot.isAlive()) return; // waits, then resumes
-        if (bot.level() != enemy.level()) return;
+        if (enemy == null || !enemy.isAlive() || !me.isAlive()) return;
+        if (me.level() != enemy.level()) return;
 
-        if (!bot.getMainHandItem().is(Items.MACE) || !bot.getOffhandItem().is(Items.FIREWORK_ROCKET)) {
-            equip(server, bot);              // first spawn and after a death
+        if (healthBeforeHit >= 0) {   // result of last tick's attack
+            if (enemy.getHealth() + enemy.getAbsorptionAmount() < healthBeforeHit) hits++;
+            else misses++;
+            healthBeforeHit = -1;
+            to(Phase.LAUNCH);
+            return;
+        }
+
+        if (!me.getMainHandItem().is(Items.MACE) || !me.getOffhandItem().is(Items.FIREWORK_ROCKET)) {
+            equip(server);
             to(Phase.LAUNCH);
             return;
         }
         if (phase == Phase.SPAWNING) to(Phase.LAUNCH);
 
+        String enemyName = enemy.getName().getString();
         Vec3 body = enemy.getBoundingBox().getCenter();
 
         switch (phase) {
             case LAUNCH -> {
-                chest(bot, true);
-                if (bot.onGround()) bot.jumpFromGround();
-                else if (bot.isFallFlying() || bot.tryToStartFallFlying()) {
+                chest(me, true);
+                if (me.isFallFlying()) {
                     rocketDelay = 0;
                     to(Phase.CLIMB);
+                } else if (ticks % 6 == 1) {
+                    bot(server, "jump once");   // jump, then jump mid-air to glide
                 }
             }
             case CLIMB -> {
-                if (!bot.isFallFlying()) { to(Phase.LAUNCH); return; }
-                double flat = Math.hypot(body.x - bot.getX(), body.z - bot.getZ());
+                if (!me.isFallFlying()) { to(Phase.LAUNCH); return; }
                 Vec3 above = body.add(0, HEIGHT + 10, 0);
-                if (flat < 8) above = above.add(8, 0, 0);   // keep turning, don't stall
-                look(bot, above);
-                rocket(bot);
-                if (bot.getY() >= enemy.getY() + HEIGHT) to(Phase.DIVE);
+                if (Math.hypot(body.x - me.getX(), body.z - me.getZ()) < 8) above = above.add(8, 0, 0);
+                lookAt(server, above);
+                if (rocketDelay == 0) {
+                    me.getOffhandItem().setCount(64);
+                    bot(server, "use once");
+                    rocketDelay = 20;
+                }
+                if (me.getY() >= enemy.getY() + HEIGHT) to(Phase.DIVE);
             }
             case DIVE -> {
-                look(bot, body.add(enemy.getDeltaMovement().multiply(3, 0, 3)));
-                double reach = Math.sqrt(enemy.getBoundingBox().distanceToSqr(bot.getEyePosition()));
-                if (bot.isFallFlying() && reach <= SWAP_AT) {
-                    chest(bot, false);
-                    bot.stopFallFlying();
-                    return;                                  // hit on a later tick
-                }
-                if (!bot.isFallFlying() && reach <= REACH && bot.fallDistance > 1.5
-                        && enemy.invulnerableTime <= 10 && bot.hasLineOfSight(enemy)) {
-                    float before = enemy.getHealth() + enemy.getAbsorptionAmount();
-                    bot.attack(enemy);                       // vanilla smash damage
-                    bot.swing(InteractionHand.MAIN_HAND);
-                    if (enemy.getHealth() + enemy.getAbsorptionAmount() < before) hits++;
-                    else misses++;
-                    to(Phase.LAUNCH);
-                } else if (bot.onGround() || ticks > 120) {
+                bot(server, "look upon " + enemyName + " closest");
+                double reach = Math.sqrt(enemy.getBoundingBox().distanceToSqr(me.getEyePosition()));
+                if (me.isFallFlying() && reach <= SWAP_AT) {
+                    chest(me, false);
+                    me.stopFallFlying();
+                } else if (!me.isFallFlying() && reach <= REACH && me.fallDistance > 1.5
+                        && enemy.invulnerableTime <= 10) {
+                    healthBeforeHit = enemy.getHealth() + enemy.getAbsorptionAmount();
+                    bot(server, "attack once");
+                } else if (me.onGround() || ticks > 120) {
                     misses++;
                     to(Phase.LAUNCH);
                 }
