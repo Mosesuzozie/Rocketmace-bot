@@ -89,7 +89,7 @@ public class RocketMace implements ModInitializer {
         run(server, "item replace entity " + BOT + " weapon.offhand with firework_rocket[fireworks={flight_duration:1}] 64");
         run(server, "item replace entity " + BOT + " armor.head with netherite_helmet");
         run(server, "item replace entity " + BOT + " armor.legs with netherite_leggings");
-        run(server, "item replace entity " + BOT + " armor.feet with netherite_boots");
+        run(server, "item replace entity " + BOT + " armor.feet with netherite_boots[enchantments={feather_falling:4}]");
         bot.getInventory().setSelectedSlot(0);
     }
 
