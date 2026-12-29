@@ -245,12 +245,12 @@ public class RocketMace implements ModInitializer {
                 }
             }
             case DIVE -> {
+                me.getInventory().setSelectedSlot(MACE);
                 look(me, body);
                 if (me.isFallFlying() && reach <= SWAP_AT) {
                     unglide(me);
                 } else if (!me.isFallFlying() && reach <= REACH && me.fallDistance > 1.5
                         && enemy.invulnerableTime <= 10) {
-                    me.getInventory().setSelectedSlot(MACE);
                     float before = enemy.getHealth() + enemy.getAbsorptionAmount();
                     me.attack(enemy);
                     me.swing(InteractionHand.MAIN_HAND);
