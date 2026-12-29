@@ -216,11 +216,10 @@ public class RocketMace implements ModInitializer {
                 if (me.getY() >= enemy.getY() + height) to(Phase.DIVE);
             }
             case BOUNCE -> {
+                bot(server, "look upon " + enemyName + " closest");
                 if (ticks >= wait) glide(me);
-                if (me.isFallFlying()) {
-                    if (me.getDeltaMovement().y > 0.1)
-                        lookAt(server, new Vec3(body.x, me.getEyeY(), body.z));
-                    else to(Phase.DIVE);
+                if (!me.onGround() && ticks > 2 && me.getDeltaMovement().y <= 0) {
+                    to(Phase.DIVE);
                 } else if ((me.onGround() && ticks > 8) || ticks > 60) {
                     to(Phase.LAUNCH);
                 }
