@@ -26,6 +26,7 @@ public class RocketMace implements ModInitializer {
     // hotbar indexes (your slot number minus 1)
     private static final int MACE = 0, SPEAR = 1, ROCKET = 5, ELY = 7, WIND = 8;
     private static final double ROCKET_HEIGHT = 25;
+    private static final double MOMENTUM_HEIGHT = 10;
     private static final double SWAP_AT = 5.0;
     private static final double REACH = 3.0;
 
@@ -38,6 +39,7 @@ public class RocketMace implements ModInitializer {
     private UUID target;
     private Vec3 lastEnemy;
     private boolean walking;
+    private boolean failed;   // momentum chain broke
     private int ticks, rocketDelay, spearTimer, pause, stillTicks, hits, misses;
     private int speed = 5;
 
@@ -79,6 +81,7 @@ public class RocketMace implements ModInitializer {
 
     private int setMode(CommandContext<CommandSourceStack> c, Mode next) {
         mode = next;
+        failed = false;
         if (phase != Phase.IDLE && phase != Phase.SPAWNING) to(Phase.LAUNCH);
         return say(c, "Mode: " + mode);
     }
@@ -104,6 +107,7 @@ public class RocketMace implements ModInitializer {
         if (phase != Phase.IDLE) return say(c, "Already running.");
         hits = misses = ticks = spearTimer = pause = stillTicks = 0;
         walking = false;
+        failed = false;
         lastEnemy = null;
         if (server.getPlayerList().getPlayerByName(BOT) == null) {
             server.getCommands().performPrefixedCommand(c.getSource(), "playerspawn " + BOT);
@@ -200,13 +204,14 @@ public class RocketMace implements ModInitializer {
                 && enemy.invulnerableTime <= 10;
     }
 
-    private void smash(ServerPlayer me, ServerPlayer enemy) {
+    private boolean smash(ServerPlayer me, ServerPlayer enemy) {
         select(me, MACE);
         float before = enemy.getHealth() + enemy.getAbsorptionAmount();
         me.attack(enemy);
         me.swing(InteractionHand.MAIN_HAND);
-        if (enemy.getHealth() + enemy.getAbsorptionAmount() < before) hits++;
-        else misses++;
+        boolean hit = enemy.getHealth() + enemy.getAbsorptionAmount() < before;
+        if (hit) hits++; else misses++;
+        return hit;
     }
 
     private void to(Phase next) {
@@ -214,13 +219,14 @@ public class RocketMace implements ModInitializer {
         ticks = 0;
     }
 
+    // Target standing still: no Elytra, just wind charge + Wind Burst bounces
     private void stillAttack(MinecraftServer server, ServerPlayer me, ServerPlayer enemy,
                              Vec3 body, double reach) {
         wear(me, Items.NETHERITE_CHESTPLATE);
         double flat = Math.hypot(body.x - me.getX(), body.z - me.getZ());
         look(me, body);
         if (me.onGround()) {
-            if (pause > 0) select(me, MACE);
+            select(me, pause > 0 ? MACE : me.getInventory().getSelectedSlot());
             walk(server, flat > 1.5);
             if (flat <= 1.5 && pause == 0) {
                 me.setXRot(90);
@@ -271,13 +277,23 @@ public class RocketMace implements ModInitializer {
         if (lastEnemy != null && now.subtract(lastEnemy).horizontalDistanceSqr() < 0.004) stillTicks++;
         else stillTicks = 0;
         lastEnemy = now;
-
-        boolean still = style == Style.STILL
-                || (style == Style.AUTO && mode == Mode.ROCKET && stillTicks >= 10);
+        boolean still = style == Style.STILL || (style == Style.AUTO && stillTicks >= 10);
 
         if (still && !me.isFallFlying()) {
             stillAttack(server, me, enemy, body, reach);
             phase = Phase.LAUNCH;
+            return;
+        }
+
+        // momentum failed: wind charge and mace, no rockets, until a hit lands
+        if (failed && mode == Mode.MOMENTUM) {
+            int before = hits;
+            stillAttack(server, me, enemy, body, reach);
+            if (hits > before) {
+                failed = false;
+                to(Phase.BOUNCE);
+                if (wait == 0) glide(me);
+            }
             return;
         }
         walk(server, false);
@@ -304,24 +320,16 @@ public class RocketMace implements ModInitializer {
                 }
             }
             case CLIMB -> {
-                if (mode == Mode.MOMENTUM) {              // short hop only
-                    if (ticks == 1) rightClick(me, ROCKET);
-                    me.setXRot(-75);                      // up, so walls don't block it
-                    if (ticks >= 8 || !me.isFallFlying()) {
-                        unglide(me);
-                        to(Phase.DIVE);
-                    }
-                    return;
-                }
                 if (!me.isFallFlying()) { to(Phase.LAUNCH); return; }
-                Vec3 above = body.add(0, ROCKET_HEIGHT + 10, 0);
+                double height = mode == Mode.ROCKET ? ROCKET_HEIGHT : MOMENTUM_HEIGHT;
+                Vec3 above = body.add(0, height + 10, 0);
                 if (Math.hypot(body.x - me.getX(), body.z - me.getZ()) < 8) above = above.add(8, 0, 0);
                 look(me, above);
                 if (rocketDelay == 0) {
                     rightClick(me, ROCKET);
                     rocketDelay = 50 - speed * 8;
                 }
-                if (me.getY() >= enemy.getY() + ROCKET_HEIGHT) to(Phase.DIVE);
+                if (me.getY() >= enemy.getY() + height) to(Phase.DIVE);
             }
             case BOUNCE -> {
                 look(me, body);
@@ -334,11 +342,6 @@ public class RocketMace implements ModInitializer {
             case DIVE -> {
                 select(me, MACE);
                 look(me, body);
-                if (!me.isFallFlying() && !me.onGround() && me.getDeltaMovement().y < -0.3
-                        && reach > SWAP_AT + 1.5) {
-                    glide(me);      // Elytra back on, dive at the target
-                    return;
-                }
                 if (me.isFallFlying() && reach <= SWAP_AT) {
                     unglide(me);
                 } else if (canSmash(me, enemy, reach)) {
@@ -348,6 +351,10 @@ public class RocketMace implements ModInitializer {
                 } else if (me.onGround() || ticks > 120) {
                     misses++;
                     pause = 8;
+                    if (mode == Mode.MOMENTUM) {
+                        failed = true;
+                        unglide(me);
+                    }
                     to(Phase.LAUNCH);
                 }
             }
