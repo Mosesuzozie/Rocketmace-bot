@@ -334,6 +334,11 @@ public class RocketMace implements ModInitializer {
             case DIVE -> {
                 select(me, MACE);
                 look(me, body);
+                if (!me.isFallFlying() && !me.onGround() && me.getDeltaMovement().y < -0.3
+                        && reach > SWAP_AT + 1.5) {
+                    glide(me);      // Elytra back on, dive at the target
+                    return;
+                }
                 if (me.isFallFlying() && reach <= SWAP_AT) {
                     unglide(me);
                 } else if (canSmash(me, enemy, reach)) {
