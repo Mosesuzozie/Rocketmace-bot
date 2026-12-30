@@ -26,7 +26,6 @@ public class RocketMace implements ModInitializer {
     // hotbar indexes (your slot number minus 1)
     private static final int MACE = 0, SPEAR = 1, ROCKET = 5, ELY = 7, WIND = 8;
     private static final double ROCKET_HEIGHT = 25;
-    private static final double MOMENTUM_HEIGHT = 10;
     private static final double SWAP_AT = 5.0;
     private static final double REACH = 3.0;
 
@@ -219,7 +218,7 @@ public class RocketMace implements ModInitializer {
         ticks = 0;
     }
 
-    // Target standing still: no Elytra, just wind charge + Wind Burst bounces
+    // Wind charge + Wind Burst, no Elytra
     private void stillAttack(MinecraftServer server, ServerPlayer me, ServerPlayer enemy,
                              Vec3 body, double reach) {
         wear(me, Items.NETHERITE_CHESTPLATE);
@@ -277,7 +276,8 @@ public class RocketMace implements ModInitializer {
         if (lastEnemy != null && now.subtract(lastEnemy).horizontalDistanceSqr() < 0.004) stillTicks++;
         else stillTicks = 0;
         lastEnemy = now;
-        boolean still = style == Style.STILL || (style == Style.AUTO && stillTicks >= 10);
+        boolean still = mode == Mode.ROCKET
+                && (style == Style.STILL || (style == Style.AUTO && stillTicks >= 10));
 
         if (still && !me.isFallFlying()) {
             stillAttack(server, me, enemy, body, reach);
@@ -285,18 +285,20 @@ public class RocketMace implements ModInitializer {
             return;
         }
 
-        // momentum failed: wind charge and mace, no rockets, until a hit lands
-        if (failed && mode == Mode.MOMENTUM) {
-            int before = hits;
+        // momentum start or broken chain: wind charge mace, then back into the chain
+        if (mode == Mode.MOMENTUM
+                && (failed || phase == Phase.LAUNCH || phase == Phase.CLIMB)) {
+            int before = hits + misses;
             stillAttack(server, me, enemy, body, reach);
-            if (hits > before) {
+            if (hits + misses > before) {
                 failed = false;
                 to(Phase.BOUNCE);
                 if (wait == 0) glide(me);
             }
             return;
         }
-        walk(server, false);
+        walk(server, mode == Mode.MOMENTUM
+                && Math.hypot(body.x - me.getX(), body.z - me.getZ()) > 0.8);
 
         switch (phase) {
             case LAUNCH -> {
@@ -321,15 +323,14 @@ public class RocketMace implements ModInitializer {
             }
             case CLIMB -> {
                 if (!me.isFallFlying()) { to(Phase.LAUNCH); return; }
-                double height = mode == Mode.ROCKET ? ROCKET_HEIGHT : MOMENTUM_HEIGHT;
-                Vec3 above = body.add(0, height + 10, 0);
+                Vec3 above = body.add(0, ROCKET_HEIGHT + 10, 0);
                 if (Math.hypot(body.x - me.getX(), body.z - me.getZ()) < 8) above = above.add(8, 0, 0);
                 look(me, above);
                 if (rocketDelay == 0) {
                     rightClick(me, ROCKET);
                     rocketDelay = 50 - speed * 8;
                 }
-                if (me.getY() >= enemy.getY() + height) to(Phase.DIVE);
+                if (me.getY() >= enemy.getY() + ROCKET_HEIGHT) to(Phase.DIVE);
             }
             case BOUNCE -> {
                 look(me, body);
